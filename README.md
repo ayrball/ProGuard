@@ -15,8 +15,8 @@ administrator rights. It is open source, built in C# on .NET 10.
 
 *Rendered with `tools/ProGuard.Preview` against its stand-in engine, which is why the processes are sample ones.*
 
-**[Download the latest release](https://github.com/ayrball/ProGuard/releases/latest)**: an MSI installer or a
-portable zip, 64-bit Windows 10 or 11, no .NET install needed.
+**[Download the latest release](https://github.com/ayrball/ProGuard/releases/latest)**: `Setup.exe` (recommended), the
+MSI for IT deployment, or a portable zip. 64-bit Windows 10 or 11, no .NET install needed.
 
 ## What it does
 
@@ -65,30 +65,38 @@ portable zip, 64-bit Windows 10 or 11, no .NET install needed.
   every pull request. `tests/ProGuard.Tests` (xUnit) covers the engine services, the pipe authorization policy, the
   view models and the installer's helpers.
 - **Packaging.** `installer/` builds a WiX v5 MSI (service registration with recovery actions, upgrade in place,
-  optional start at sign-in) and a portable zip, both from self-contained single-file
-  publishes. [docs/installer.md](docs/installer.md) explains the decisions.
+  optional start at sign-in), a `Setup.exe` that carries the MSI (a WiX Burn bundle), and a portable zip, all from
+  self-contained single-file publishes. [docs/installer.md](docs/installer.md) explains the decisions.
 
 
 ## Install
 
-Download `ProGuard-<version>-x64.msi` from [Releases](https://github.com/ayrball/ProGuard/releases) and run it
-(64-bit Windows 10 or 11; no .NET install needed). It installs ProGuard in `C:\Program Files\ProGuard`, runs the
-engine as the `ProGuardEngine` service and adds ProGuard to the Start menu. Tick or untick "Start ProGuard in the
-notification area when I sign in" (on by default; you can change it later in ProGuard's System page).
+Most people: download `ProGuard-<version>-Setup.exe` from [Releases](https://github.com/ayrball/ProGuard/releases) and
+double-click it (64-bit Windows 10 or 11; no .NET install needed). It shows the installer's own
+pages: the license, then the options "Start ProGuard in the notification area when I sign in" and "Start ProGuard with
+administrator rights" (both on by default; you can change them later in ProGuard's System page). It installs ProGuard
+in `C:\Program Files\ProGuard`, runs the engine as the `ProGuardEngine` service and adds ProGuard to the Start menu.
 
-Silent install from an elevated prompt: `msiexec /i ProGuard-<version>-x64.msi /qn` (add `START_AT_SIGNIN=0` to skip
-the tray icon at sign-in, or `START_AS_ADMIN=0` so the window doesn't ask for administrator rights each time it starts).
+Silent install from an elevated prompt: `ProGuard-<version>-Setup.exe /quiet` (add `START_AT_SIGNIN=0` to skip the
+tray icon at sign-in, or `START_AS_ADMIN=0` so the window doesn't ask for administrator rights each time it starts).
 
-**Upgrade:** run the newer MSI. It stops the service, replaces the files and starts the service again, keeping your
-settings, rules and logs (`C:\ProgramData\ProGuard`) and your start-at-sign-in choice.
+**IT deployment:** each release also has the plain MSI, `ProGuard-<version>-x64.msi`, for Group Policy, Intune or
+other tools that deploy MSIs. Setup.exe holds that same MSI. `msiexec /i ProGuard-<version>-x64.msi /qn` takes the same
+`START_AT_SIGNIN=0` and `START_AS_ADMIN=0`. Upgrade a machine installed with Setup.exe with Setup.exe, not the plain
+MSI: the MSI would leave a second, stale ProGuard entry in Apps & features.
+
+**Upgrade:** run the newer Setup.exe (or the newer MSI, if you installed with the MSI). It stops the service, replaces
+the files and starts the service again, keeping your settings, rules and logs (`C:\ProgramData\ProGuard`) and your
+start-at-sign-in choice. A Setup.exe also upgrades an install made with the MSI.
 
 **Uninstall:** Settings > Apps > Installed apps > ProGuard > Uninstall. This stops and removes the service, closes
-ProGuard and deletes the program files. `C:\ProgramData\ProGuard` is kept; to delete it too, run
-`msiexec /x ProGuard-<version>-x64.msi /qn REMOVE_DATA=1`, or run the MSI again, choose Remove and tick
-"Also delete ProGuard's settings, rules and logs".
+ProGuard and deletes the program files. `C:\ProgramData\ProGuard` is kept unless you tick "Also delete ProGuard's
+settings, rules and logs" on the Remove page. Silently: `ProGuard-<version>-Setup.exe /uninstall /quiet REMOVE_DATA=1`
+with the Setup.exe of the installed version (another version's Setup.exe removes nothing), or, for an MSI install,
+`msiexec /x ProGuard-<version>-x64.msi /qn REMOVE_DATA=1`.
 
 Each release also has a portable zip, `ProGuard-<version>-portable-win-x64.zip`: unzip and run `Start ProGuard.cmd`,
-nothing installed. Its README.txt covers both. How the installer works and how to build it:
+nothing installed. Its README.txt covers both ways. How the installer works and how to build it:
 [docs/installer.md](docs/installer.md). Release notes are in [docs/releases](docs/releases).
 
 The builds are not code-signed yet, so Windows SmartScreen warns about an unknown publisher: click "More info" >
@@ -106,7 +114,7 @@ pipes, privileges, the process and power APIs it uses, and what uninstall remove
 - `src/ProGuard.SessionAgent` — the per-session foreground reporter
 - `tools/ProGuard.Preview` — renders the UI to PNG against a stand-in engine
 - `tests/ProGuard.Tests` — xUnit tests
-- `installer/` — the MSI (WiX v5) and the portable zip
+- `installer/` — the MSI and Setup.exe (WiX v5) and the portable zip
 - `docs/` — schema, installer, what ProGuard changes on a system, service verification and release notes
 
 ## Build, run, test
@@ -125,7 +133,7 @@ a service, see `src/ProGuard.Engine/Installer/install-service.ps1` and `docs/ser
 run while the MSI is installed).
 
 ```powershell
-.\installer\build.ps1 -Version 1.0.0 -Portable   # MSI and portable zip in artifacts\installer\
+.\installer\build.ps1 -Version 1.0.0 -Portable   # MSI, Setup.exe and portable zip in artifacts\installer\
 ```
 
 The version in `Directory.Build.props` is what a plain build carries; `build.ps1` and the release workflow
@@ -135,12 +143,12 @@ override it with the version they are given, so a built installer always says wh
 
 Every pull request and push to `main` builds in Release, runs the tests on `windows-latest`, and uploads the UI preview
 PNGs as the `ui-preview` artifact. Test results (TRX, plus dumps if a test hangs for 5 minutes) are uploaded as
-`test-results` when the tests fail. It also builds the MSI (version `0.0.<run number>`, unsigned) and uploads it as the
-`installer` artifact.
+`test-results` when the tests fail. It also builds the MSI and Setup.exe (version `0.0.<run number>`, unsigned) and uploads them
+as the `installer` artifact.
 
 Releases are built by CI only. Pushing a `v*` tag (`v1.0.0`, or `v1.1.0-beta.1` for a pre-release) runs
 `.github/workflows/release.yml`, which waits for the owner's approval and then builds the
-MSI and the portable zip at that version and attaches both, with checksums, to the GitHub Release for that tag,
+Setup.exe, the MSI and the portable zip at that version and attaches them, with checksums, to the GitHub Release for that tag,
 creating the release with generated notes if none exists yet. Code signing is wired in but off; see
 [docs/installer.md](docs/installer.md#code-signing).
 

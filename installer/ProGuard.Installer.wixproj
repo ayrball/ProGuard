@@ -18,6 +18,8 @@
          ICE43, ICE57: they treat the Start Menu shortcut as per-user data, but in this per-machine package
          ProgramMenuFolder is the all-users Start Menu, so the exe is the right key path. -->
     <SuppressIces>ICE61;ICE43;ICE57</SuppressIces>
+    <!-- The SDK compiles every .wxs under this folder; bundle\ is the Setup.exe project, built on its own. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);bundle\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

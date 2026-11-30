@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds ProGuard's MSI installer and, with -Portable, the portable zip.
+    Builds ProGuard's MSI installer, ProGuard-<version>-Setup.exe and, with -Portable, the portable zip.
 .DESCRIPTION
     1. Publishes ProGuard.Engine, ProGuard.UI and ProGuard.SessionAgent self-contained for win-x64, one exe each
        (no .NET install needed on the target machine), and checks which .NET runtime they bundle (-MinRuntime).
@@ -9,6 +9,9 @@
     4. Builds installer\ProGuard.Installer.wixproj into <OutDir>\ProGuard-<version>-x64.msi.
     5. SIGNING HOOK: signs the MSI.
     6. With -Portable: <OutDir>\ProGuard-<version>-portable-win-x64.zip, the same exes plus start/stop scripts.
+    7. Builds installer\bundle\ProGuard.Bundle.wixproj, a WiX Burn bundle with the (signed) MSI inside it, into
+       <OutDir>\ProGuard-<version>-Setup.exe.
+    8. SIGNING HOOK: signs Setup.exe's Burn engine, then Setup.exe itself (sign.ps1 -Bundle).
 
     Needs the .NET 10 SDK only: the WiX Toolset comes from NuGet.
 .PARAMETER Version
@@ -21,10 +24,13 @@
     servicing release, so a release always ships the newest runtime patch. Default: no minimum (the version is still
     printed).
 .PARAMETER Step
-    All (default) does everything above. The release workflow runs it in two halves, so that only the signing steps
+    All (default) does everything above. The release workflow runs it in three parts, so that only the signing steps
     between them see the signing secrets:
       Stage    steps 1 and 2 (and 3, a no-op without PROGUARD_SIGNING)
-      Package  steps 4 to 6, from the files a Stage run left in <OutDir>\files (5 is a no-op without PROGUARD_SIGNING)
+      Msi      steps 4 to 6, from the files a Stage run left in <OutDir>\files (5 is a no-op without PROGUARD_SIGNING)
+      Bundle   steps 7 and 8, from the MSI an Msi run left in <OutDir> (8 is a no-op without PROGUARD_SIGNING). The
+               release workflow signs the MSI between Msi and Bundle, so Setup.exe carries the signed MSI.
+    Package is Msi followed by Bundle: steps 4 to 8.
 .EXAMPLE
     .\installer\build.ps1 -Version 1.0.0 -Portable
 #>
@@ -33,7 +39,7 @@ param(
     [string]$OutDir = (Join-Path $PSScriptRoot "..\artifacts\installer"),
     [switch]$Portable,
     [string]$MinRuntime,
-    [ValidateSet("All", "Stage", "Package")][string]$Step = "All"
+    [ValidateSet("All", "Stage", "Package", "Msi", "Bundle")][string]$Step = "All"
 )
 
 $ErrorActionPreference = "Stop"
@@ -70,7 +76,7 @@ if ([int]$Matches[1] -gt 255 -or [int]$Matches[2] -gt 255 -or [int]$Matches[3] -
 $msiVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
 Write-Host "Version $Version (MSI $msiVersion)" -ForegroundColor Cyan
 
-if ($Step -ne "Package") {
+if ($Step -in "All", "Stage") {
     # --- 1. Publish ------------------------------------------------------------------------------------------------
     # Not compressed: the MSI's cabinet and the zip compress anyway, and an uncompressed single-file exe starts faster
     # and doesn't keep a decompressed copy in memory (the session agent runs in every session).
@@ -177,7 +183,12 @@ if ($Step -ne "Package") {
     & (Join-Path $PSScriptRoot "sign.ps1") -Path (Get-ChildItem $files -Filter "ProGuard.*.exe").FullName
 }
 
-if ($Step -ne "Stage") {
+$buildMsi = $Step -in "All", "Package", "Msi"
+$buildBundle = $Step -in "All", "Package", "Bundle"
+$msiName = "ProGuard-$Version-x64"
+$msi = Join-Path $OutDir "$msiName.msi"
+
+if ($buildMsi) {
     foreach ($exe in $projects) {
         if (-not (Test-Path (Join-Path $files "$exe.exe"))) { throw "$files has no $exe.exe: run with -Step Stage (or All) first." }
     }
@@ -187,7 +198,6 @@ if ($Step -ne "Stage") {
     $rtf = Join-Path $OutDir "License.rtf"
     & (Join-Path $PSScriptRoot "ConvertTo-LicenseRtf.ps1") -Path (Join-Path $root "LICENSE"), (Join-Path $root "NOTICE") -Destination $rtf
 
-    $msiName = "ProGuard-$Version-x64"
     $msiOut = Join-Path $OutDir "msi"
     if (Test-Path $msiOut) { Remove-Item -Recurse -Force $msiOut }
     Write-Host "Building $msiName.msi..." -ForegroundColor Cyan
@@ -196,7 +206,6 @@ if ($Step -ne "Stage") {
             "-p:ProductVersion=$msiVersion" "-p:StagingDir=$files" "-p:LicenseRtf=$rtf" "-p:OutputName=$msiName" `
             "-p:OutputPath=$msiOut\" "-p:IntermediateOutputPath=$(Join-Path $OutDir 'obj')\"
     }
-    $msi = Join-Path $OutDir "$msiName.msi"
     Copy-Item (Join-Path $msiOut "$msiName.msi") $msi -Force
 
     # --- 5. SIGNING HOOK: the MSI ------------------------------------------------------------------------------------
@@ -216,4 +225,48 @@ if ($Step -ne "Stage") {
         Compress-Archive -Path $portableDir -DestinationPath $zip -CompressionLevel Optimal
         Write-Host "Portable zip: $zip" -ForegroundColor Green
     }
+}
+
+if ($buildBundle) {
+    if (-not (Test-Path $msi)) { throw "$msi is missing: run with -Step Msi (or Package, or All) first." }
+
+    # --- 7. Setup.exe ----------------------------------------------------------------------------------------------
+    # The splash screen Burn shows while it starts (until the UAC prompt and the MSI's dialogs take over): the icon on
+    # white with the name, drawn here so the repository holds no second copy of the logo (the icon's 64x64 frame).
+    $splash = Join-Path $OutDir "Splash.bmp"
+    Add-Type -AssemblyName System.Drawing
+    $icon = New-Object Drawing.Icon (Join-Path $root "src\ProGuard.UI\Assets\proguard-icon.ico"), 64, 64
+    $logo = $icon.ToBitmap()
+    $bitmap = New-Object Drawing.Bitmap 320, 112, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.Clear([Drawing.Color]::White)
+        $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $graphics.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+        $graphics.DrawImage($logo, 24, 24, 64, 64)
+        $title = New-Object Drawing.Font "Segoe UI Semibold", 22, ([Drawing.FontStyle]::Regular), ([Drawing.GraphicsUnit]::Pixel)
+        $note = New-Object Drawing.Font "Segoe UI", 13, ([Drawing.FontStyle]::Regular), ([Drawing.GraphicsUnit]::Pixel)
+        $graphics.DrawString("ProGuard", $title, [Drawing.Brushes]::Black, 104, 28)
+        $graphics.DrawString("Starting setup...", $note, [Drawing.Brushes]::DimGray, 106, 60)
+        $title.Dispose(); $note.Dispose()
+        $bitmap.Save($splash, [Drawing.Imaging.ImageFormat]::Bmp)
+    } finally {
+        $graphics.Dispose(); $bitmap.Dispose(); $logo.Dispose(); $icon.Dispose()
+    }
+
+    $setupName = "ProGuard-$Version-Setup"
+    $bundleOut = Join-Path $OutDir "bundle"
+    if (Test-Path $bundleOut) { Remove-Item -Recurse -Force $bundleOut }
+    Write-Host "Building $setupName.exe..." -ForegroundColor Cyan
+    Invoke-Checked "Building Setup.exe" {
+        dotnet build (Join-Path $PSScriptRoot "bundle\ProGuard.Bundle.wixproj") -c Release -nologo `
+            "-p:ProductVersion=$msiVersion" "-p:MsiPath=$msi" "-p:SplashPath=$splash" "-p:OutputName=$setupName" `
+            "-p:OutputPath=$bundleOut\" "-p:IntermediateOutputPath=$(Join-Path $OutDir 'obj-bundle')\"
+    }
+    $setup = Join-Path $OutDir "$setupName.exe"
+    Copy-Item (Join-Path $bundleOut "$setupName.exe") $setup -Force
+
+    # --- 8. SIGNING HOOK: Setup.exe (its Burn engine first, then the whole exe) ---------------------------------------
+    & (Join-Path $PSScriptRoot "sign.ps1") -Path $setup -Bundle
+    Write-Host "Setup.exe: $setup" -ForegroundColor Green
 }

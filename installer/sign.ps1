@@ -2,8 +2,15 @@
 .SYNOPSIS
     SIGNING HOOK: Authenticode-signs the given files. Does nothing unless PROGUARD_SIGNING is set.
 .DESCRIPTION
-    build.ps1 calls this twice: for the exes before they go into the MSI, then for the MSI. (The release workflow
-    runs build.ps1 in two halves and calls this itself between and after them, so only those steps see the secrets.)
+    build.ps1 calls this three times: for the exes before they go into the MSI, for the MSI before it goes into
+    Setup.exe, then for Setup.exe with -Bundle. (The release workflow runs build.ps1 in three parts and calls this
+    itself between and after them, so only those steps see the secrets.)
+
+    -Bundle is for a WiX Burn bundle (Setup.exe). Its Burn engine is detached (wix burn detach), signed, reattached
+    (wix burn reattach), and only then is the whole exe signed. The bundle runs a copy of its engine, so that copy needs
+    its own signature; reattaching changes the outer exe, so the outer signature comes last. wix.exe comes from the
+    WixToolset.Sdk package that built the bundle, in the NuGet cache.
+
     It is OFF by default and the repository holds no credentials. To switch it on, set PROGUARD_SIGNING and the
     variables for one provider (in CI: repository variables and secrets, see .github/workflows/release.yml):
 
@@ -39,13 +46,46 @@
     The pfx route is exercised in CI with a throw-away self-signed certificate; the other two are untested until an
     account exists.
 #>
-param([Parameter(Mandatory)][string[]]$Path)
+param([Parameter(Mandatory)][string[]]$Path, [switch]$Bundle)
 
 $ErrorActionPreference = "Stop"
 $mode = "$env:PROGUARD_SIGNING".Trim().ToLowerInvariant()
 
 if (-not $mode -or $mode -eq "none") {
     Write-Host "Signing is off (PROGUARD_SIGNING is not set): $($Path.Count) file(s) left unsigned." -ForegroundColor DarkGray
+    return
+}
+
+if ($Bundle) {
+    # The WixToolset.Sdk version of installer\bundle\ProGuard.Bundle.wixproj (keep the two the same).
+    $wixSdkVersion = "5.0.2"
+    $packages = $env:NUGET_PACKAGES
+    if (-not $packages) {
+        $line = dotnet nuget locals global-packages --list | Select-Object -First 1
+        $packages = "$line" -replace '^global-packages:\s*', ''
+    }
+    $wix = Join-Path $packages.Trim() "wixtoolset.sdk\$wixSdkVersion\tools\net472\x64\wix.exe"
+    if (-not (Test-Path $wix)) { throw "wix.exe isn't at ${wix}: build Setup.exe with installer\build.ps1 first, which restores WixToolset.Sdk $wixSdkVersion." }
+
+    foreach ($file in $Path) {
+        $work = Join-Path ([IO.Path]::GetTempPath()) "proguard-bundle-$([guid]::NewGuid())"
+        # wix.exe needs its intermediate folders to exist.
+        New-Item -ItemType Directory -Path $work, (Join-Path $work "detach"), (Join-Path $work "reattach") | Out-Null
+        try {
+            $engine = Join-Path $work "engine.exe"
+            $reattached = Join-Path $work "reattached.exe"
+            Write-Host "Detaching the Burn engine from $file..."
+            & $wix burn detach $file -engine $engine -intermediateFolder (Join-Path $work "detach")
+            if ($LASTEXITCODE -ne 0) { throw "wix burn detach failed for $file (exit code $LASTEXITCODE)." }
+            & $PSCommandPath -Path $engine
+            & $wix burn reattach $file -engine $engine -o $reattached -intermediateFolder (Join-Path $work "reattach")
+            if ($LASTEXITCODE -ne 0) { throw "wix burn reattach failed for $file (exit code $LASTEXITCODE)." }
+            Copy-Item $reattached $file -Force
+            & $PSCommandPath -Path $file
+        } finally {
+            Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+        }
+    }
     return
 }
 

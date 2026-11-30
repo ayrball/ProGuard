@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag to release: v1.2.0, or v1.2.0-beta.1 for a pre-release. Builds the MSI and the portable zip at that
-# version and attaches them to a GitHub Release with generated notes.
+# Push a tag to release: v1.2.0, or v1.2.0-beta.1 for a pre-release. Builds Setup.exe, the MSI and the portable zip at
+# that version and attaches them to a GitHub Release with generated notes.
 on:
   push:
     tags: ['v*']
@@ -62,7 +62,9 @@ jobs:
           "version=$latest" >> $env:GITHUB_OUTPUT
 
       # Publishing and packaging get no secrets. The restore is locked to the committed packages.lock.json files
-      # (CI=true, see Directory.Build.props). Only the two signing steps below see the signing variables.
+      # (CI=true, see Directory.Build.props). Only the three signing steps below see the signing variables. The order:
+      # stage the exes, sign them, build the MSI from them, sign it, build Setup.exe around the signed MSI, sign
+      # Setup.exe (its Burn engine first, then the whole exe).
       - name: Publish and stage the exes (unsigned)
         shell: pwsh
         run: ./installer/build.ps1 -Step Stage -Version ${{ steps.version.outputs.version }} -MinRuntime ${{ steps.runtime.outputs.version }}
@@ -100,7 +102,7 @@ jobs:
       - name: Sign the exes
         if: ${{ vars.PROGUARD_SIGNING != '' && vars.PROGUARD_SIGNING != 'none' }}
         shell: pwsh
-        # Keep this env block the same as the one in "Sign the MSI".
+        # Keep this env block the same as the ones in "Sign the MSI" and "Sign Setup.exe".
         env:
           PROGUARD_SIGNING: ${{ vars.PROGUARD_SIGNING }}
           PROGUARD_SIGN_TIMESTAMP_URL: ${{ vars.PROGUARD_SIGN_TIMESTAMP_URL }}
@@ -124,12 +126,12 @@ jobs:
 
       - name: Build the MSI and the portable zip
         shell: pwsh
-        run: ./installer/build.ps1 -Step Package -Version ${{ steps.version.outputs.version }} -Portable
+        run: ./installer/build.ps1 -Step Msi -Version ${{ steps.version.outputs.version }} -Portable
 
       - name: Sign the MSI
         if: ${{ vars.PROGUARD_SIGNING != '' && vars.PROGUARD_SIGNING != 'none' }}
         shell: pwsh
-        # Keep this env block the same as the one in "Sign the exes".
+        # Keep this env block the same as the ones in "Sign the exes" and "Sign Setup.exe".
         env:
           PROGUARD_SIGNING: ${{ vars.PROGUARD_SIGNING }}
           PROGUARD_SIGN_TIMESTAMP_URL: ${{ vars.PROGUARD_SIGN_TIMESTAMP_URL }}
@@ -151,11 +153,41 @@ jobs:
           PROGUARD_SIGN_SIGNPATH_CONFIGURATION: ${{ vars.PROGUARD_SIGN_SIGNPATH_CONFIGURATION }}
         run: ./installer/sign.ps1 -Path (Get-Item artifacts/installer/*.msi).FullName
 
+      # After "Sign the MSI", so Setup.exe carries the signed MSI.
+      - name: Build Setup.exe
+        shell: pwsh
+        run: ./installer/build.ps1 -Step Bundle -Version ${{ steps.version.outputs.version }}
+
+      - name: Sign Setup.exe
+        if: ${{ vars.PROGUARD_SIGNING != '' && vars.PROGUARD_SIGNING != 'none' }}
+        shell: pwsh
+        # Keep this env block the same as the ones in "Sign the exes" and "Sign the MSI".
+        env:
+          PROGUARD_SIGNING: ${{ vars.PROGUARD_SIGNING }}
+          PROGUARD_SIGN_TIMESTAMP_URL: ${{ vars.PROGUARD_SIGN_TIMESTAMP_URL }}
+          # pfx
+          PROGUARD_SIGN_PFX_BASE64: ${{ secrets.PROGUARD_SIGN_PFX_BASE64 }}
+          PROGUARD_SIGN_PFX_PASSWORD: ${{ secrets.PROGUARD_SIGN_PFX_PASSWORD }}
+          # trusted-signing / artifact-signing
+          PROGUARD_SIGN_TS_ENDPOINT: ${{ vars.PROGUARD_SIGN_TS_ENDPOINT }}
+          PROGUARD_SIGN_TS_ACCOUNT: ${{ vars.PROGUARD_SIGN_TS_ACCOUNT }}
+          PROGUARD_SIGN_TS_PROFILE: ${{ vars.PROGUARD_SIGN_TS_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          # signpath
+          PROGUARD_SIGN_SIGNPATH_TOKEN: ${{ secrets.PROGUARD_SIGN_SIGNPATH_TOKEN }}
+          PROGUARD_SIGN_SIGNPATH_ORGANIZATION: ${{ vars.PROGUARD_SIGN_SIGNPATH_ORGANIZATION }}
+          PROGUARD_SIGN_SIGNPATH_PROJECT: ${{ vars.PROGUARD_SIGN_SIGNPATH_PROJECT }}
+          PROGUARD_SIGN_SIGNPATH_POLICY: ${{ vars.PROGUARD_SIGN_SIGNPATH_POLICY }}
+          PROGUARD_SIGN_SIGNPATH_CONFIGURATION: ${{ vars.PROGUARD_SIGN_SIGNPATH_CONFIGURATION }}
+        run: ./installer/sign.ps1 -Path (Get-Item artifacts/installer/*-Setup.exe).FullName -Bundle
+
       - name: Checksums
         shell: pwsh
         working-directory: artifacts/installer
         run: |
-          Get-ChildItem *.msi, *.zip | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } |
+          Get-ChildItem *-Setup.exe, *.msi, *.zip | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } |
             Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
@@ -165,6 +197,7 @@ jobs:
         with:
           name: release-${{ steps.version.outputs.version }}
           path: |
+            artifacts/installer/*-Setup.exe
             artifacts/installer/*.msi
             artifacts/installer/*.zip
             artifacts/installer/SHA256SUMS.txt
@@ -180,7 +213,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          $files = @(Get-ChildItem artifacts/installer/*.msi, artifacts/installer/*.zip, artifacts/installer/SHA256SUMS.txt).FullName
+          $files = @(Get-ChildItem artifacts/installer/*-Setup.exe, artifacts/installer/*.msi, artifacts/installer/*.zip, artifacts/installer/SHA256SUMS.txt).FullName
           gh release view $env:TAG --json tagName *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:TAG @files --clobber

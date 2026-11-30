@@ -5,6 +5,13 @@ It lists everything ProGuard writes or changes outside its own window, with the 
 section says otherwise, it describes the MSI install (`installer/Package.wxs`). The portable zip installs nothing: its
 engine runs as an ordinary process for as long as it is open.
 
+`ProGuard-<version>-Setup.exe` (a WiX Burn bundle, `installer/bundle/Bundle.wxs`) installs that same MSI and adds only
+Burn's own bookkeeping: a copy of Setup.exe and of the MSI under `C:\ProgramData\Package Cache\`, the bundle's
+Apps & features entry under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{bundle id}`, and Burn's
+dependency registration under `HKLM\SOFTWARE\Classes\Installer\Dependencies`. Uninstalling the bundle removes all
+three. Under Setup.exe the MSI's dialogs run elevated, so `LaunchProGuard` (below) starts the window elevated
+([docs/installer.md](installer.md#setupexe)).
+
 ProGuard makes no network connections, installs no driver, injects no code into other processes and hooks nothing.
 It changes other processes only through the documented Win32 and Native API calls listed below.
 

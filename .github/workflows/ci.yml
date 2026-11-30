@@ -98,8 +98,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # The MSI, built the way release.yml builds it (but unsigned, at version 0.0.<run number>), so every PR has an
-  # installer to try. In parallel with the tests.
+  # The MSI and Setup.exe, built the way release.yml builds them (but unsigned, at version 0.0.<run number>), so every
+  # PR has an installer to try. In parallel with the tests.
   installer:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -122,12 +122,14 @@ jobs:
           key: nuget-installer-${{ runner.os }}-${{ hashFiles('**/packages.lock.json') }}
           restore-keys: nuget-installer-${{ runner.os }}-
 
-      - name: Build the MSI
+      - name: Build the MSI and Setup.exe
         shell: pwsh
         run: ./installer/build.ps1 -Version 0.0.${{ github.run_number }}
 
-      # The signing hook is off for every real build. Check its pfx route still works, on a copy of one exe, with a
-      # throw-away self-signed certificate (no timestamp server, so the step doesn't depend on the network).
+      # The signing hook is off for every real build. Check its pfx route still works, on copies of one exe and of
+      # Setup.exe, with a throw-away self-signed certificate (no timestamp server, so the step doesn't depend on the
+      # network). For Setup.exe that is the whole bundle route: detach the Burn engine, sign it, reattach it, sign the
+      # exe. The engine is then detached again from the result to check that it kept its signature.
       - name: Check the signing hook
         shell: pwsh
         run: |
@@ -143,14 +145,30 @@ jobs:
             $env:PROGUARD_SIGN_PFX_PASSWORD = $password
             $env:PROGUARD_SIGN_TIMESTAMP_URL = "none"
             ./installer/sign.ps1 -Path $copy
+
+            $setup = Join-Path $env:RUNNER_TEMP "Setup-signing-check.exe"
+            Copy-Item (Get-Item artifacts/installer/*-Setup.exe).FullName $setup
+            ./installer/sign.ps1 -Path $setup -Bundle
+            $wix = Join-Path $env:NUGET_PACKAGES "wixtoolset.sdk/5.0.2/tools/net472/x64/wix.exe"
+            $check = Join-Path $env:RUNNER_TEMP "engine-check"
+            New-Item -ItemType Directory -Force -Path $check | Out-Null
+            & $wix burn detach $setup -engine (Join-Path $check "engine.exe") -intermediateFolder $check
+            if ($LASTEXITCODE -ne 0) { throw "wix burn detach of the signed Setup.exe failed ($LASTEXITCODE)." }
+            foreach ($file in $setup, (Join-Path $check "engine.exe")) {
+              $signature = Get-AuthenticodeSignature $file
+              if ($signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "$file isn't signed with the check certificate ($($signature.Status))." }
+              "$([IO.Path]::GetFileName($file)): signed by $($signature.SignerCertificate.Subject)"
+            }
           } finally {
             Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)"
           }
 
-      - name: Upload the MSI
+      - name: Upload the MSI and Setup.exe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer
-          path: artifacts/installer/*.msi
+          path: |
+            artifacts/installer/*.msi
+            artifacts/installer/*-Setup.exe
           if-no-files-found: error
           retention-days: 14

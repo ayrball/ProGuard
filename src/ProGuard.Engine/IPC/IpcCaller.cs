@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
-using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 using ProGuard.Core.Native;
 
 namespace ProGuard.Engine.IPC;
@@ -127,8 +129,8 @@ internal sealed class PipeCaller : IIpcCaller
             if (unknown.Count > 0)
             {
                 // One impersonation for every check: it costs far more than the OpenProcess calls inside it. Through
-                // RunAsClient below, never _pipe.RunAsClient directly: this runs on every snapshot request, and would
-                // otherwise leave the client's identity in the connection's ExecutionContext for later engine work.
+                // RunAsClient below, never _pipe.RunAsClient directly: this runs on every snapshot request, and the
+                // client's identity must not reach the connection's ExecutionContext and later engine work.
                 var results = new bool[unknown.Count];
                 var ran = false;
                 try
@@ -180,18 +182,58 @@ internal sealed class PipeCaller : IIpcCaller
     }
 
     /// <summary>
-    /// Runs <paramref name="action"/> as the client. <see cref="NamedPipeServerStream.RunAsClient"/> reverts the thread's
-    /// token afterwards but leaves the client's identity in the current ExecutionContext, so every await continuation,
-    /// task and timer later started from this flow would run as the client. On the installed service that made "Purge
-    /// now" fail to open SYSTEM's own token, and Memory Trim timers set up over IPC ran as the user (purges failed, their
-    /// log lines were denied). Running it on a thread pool thread without flowing the context confines that to a
-    /// context that is thrown away.
+    /// Runs <paramref name="action"/> as the client, and keeps the client's identity inside this call.
+    /// <para>
+    /// <see cref="NamedPipeServerStream.RunAsClient"/> alone is not enough. It sets the thread's token directly, and
+    /// <see cref="WindowsIdentity"/> code that runs while a thread is impersonating that way (reading
+    /// <see cref="WindowsIdentity.Name"/> calls <see cref="WindowsIdentity.RunImpersonated"/>) stores the client's token
+    /// in the current ExecutionContext. From then on every await continuation, task and timer of that flow runs as the
+    /// client: on the installed service "Purge now" failed to open SYSTEM's own token, and Memory Trim timers set up over
+    /// IPC ran as the user. Running the delegate through Task.Run with the flow suppressed did not confine it: the caller
+    /// blocks on that task from a thread pool thread, and the pool then often runs ("inlines") the task on the caller's
+    /// own thread, in the caller's own context.
+    /// </para>
+    /// <para>
+    /// So the raw impersonation now does nothing but copy the client's token, and the work runs through
+    /// <see cref="WindowsIdentity.RunImpersonated"/>, which does its own context changes inside ExecutionContext.Run and
+    /// undoes them on the way out, on whatever thread it runs. <paramref name="action"/> must stay synchronous and
+    /// queue no work: a task or timer it started would carry the client's identity. (Suppressing the flow inside it
+    /// is no way out: <see cref="WindowsIdentity.Name"/> then throws, as it needs to capture the context.) Throws when
+    /// the client can't be impersonated.
+    /// </para>
     /// </summary>
     private static void RunAsClient(NamedPipeServerStream pipe, Action action)
     {
-        Task task;
-        using (ExecutionContext.SuppressFlow())
-            task = Task.Run(() => pipe.RunAsClient(() => action()));
-        task.GetAwaiter().GetResult();
+        using var token = OpenClientToken(pipe);
+        WindowsIdentity.RunImpersonated(token, action);
     }
+
+    /// <summary>
+    /// A copy of the client's token. Only this P/Invoke runs while the thread impersonates the client directly, so no
+    /// managed code gets the chance to store the client's identity anywhere.
+    /// </summary>
+    private static SafeAccessTokenHandle OpenClientToken(NamedPipeServerStream pipe)
+    {
+        SafeAccessTokenHandle? token = null;
+        var error = 0;
+        pipe.RunAsClient(() =>
+        {
+            // OpenAsSelf: the engine's own token, not the client's, decides whether the thread token may be opened.
+            if (!OpenThreadToken(GetCurrentThread(), TokenAccessLevels.Query | TokenAccessLevels.Duplicate | TokenAccessLevels.Impersonate, true, out token))
+                error = Marshal.GetLastPInvokeError();
+        });
+        if (token == null || token.IsInvalid)
+        {
+            token?.Dispose();
+            throw new Win32Exception(error, "Could not read the pipe client's token");
+        }
+        return token;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenThreadToken(IntPtr thread, TokenAccessLevels desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool openAsSelf, out SafeAccessTokenHandle token);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
 }

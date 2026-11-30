@@ -947,18 +947,23 @@ public class SecurityHardeningTests
         };
         server.Start();
         var clients = new List<NamedPipeClientStream>();
+        async Task<NamedPipeClientStream> Connect()
+        {
+            var c = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await c.ConnectAsync(5000);
+            c.ReadMode = PipeTransmissionMode.Message;
+            clients.Add(c);
+            return c;
+        }
         try
         {
-            for (var i = 0; i < 3; i++)
-            {
-                var c = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-                await c.ConnectAsync(5000);
-                c.ReadMode = PipeTransmissionMode.Message;
-                clients.Add(c);
-            }
+            // The server admits each connection on its own thread pool task, so connections made back to back can be
+            // admitted in any order. An answer proves a connection was admitted before the next one is made.
+            Assert.Equal(MessageType.Pong, await Ping(await Connect()));
+            Assert.Equal(MessageType.Pong, await Ping(await Connect()));
 
             // The third is dropped at once; the first two still get answers.
-            Assert.True(await ClosedByServer(clients[2]));
+            Assert.True(await ClosedByServer(await Connect()));
             Assert.Equal(MessageType.Pong, await Ping(clients[0]));
             Assert.Equal(MessageType.Pong, await Ping(clients[1]));
         }

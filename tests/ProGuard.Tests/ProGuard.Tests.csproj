@@ -12,7 +12,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="10.1.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.11.0" />
@@ -28,9 +28,9 @@
 
   <ItemGroup>
     <!--
-      maxParallelThreads is fixed rather than one per CPU: xUnit also runs every async test's continuations on those
-      threads, so on a 2-CPU CI runner two long synchronous tests (the CPU limiter ones sleep for seconds) held up every
-      pipe test for 10 s at a time, past their timeouts.
+      maxParallelThreads is fixed rather than one per CPU: on a 2-CPU CI runner two long synchronous tests (the CPU
+      limiter ones sleep for seconds) held up every pipe test for 10 s at a time, past their timeouts. Since xUnit 2.9
+      the tests run on thread pool threads, which TestEnvironment sizes.
     -->
     <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

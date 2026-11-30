@@ -42,7 +42,7 @@ internal static class TestEnvironment
 
     /// <summary>
     /// xUnit runs the test classes side by side, and many of them park a thread pool thread for a while: a pipe client
-    /// waiting for its server, the engine's impersonation (which waits on a second pool thread), a child process being
+    /// waiting for its server, a test blocking on an async command, a child process being
     /// waited for. The pool starts with one thread per CPU and adds only a couple a second when they are all busy, so on a
     /// 2-CPU CI runner a few such tests at once stall everything else for seconds, and pipe tests ran into the client's
     /// 8 s request timeout. Starting the pool where a developer machine's would be keeps the timing the same everywhere.

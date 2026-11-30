@@ -302,6 +302,12 @@ public class Review_Regression_Tests
     [InlineData("audiodg")]
     [InlineData("csrss")]
     [InlineData("ProGuard.Engine")]
+    [InlineData("explorer")]
+    [InlineData("Explorer.EXE")]
+    [InlineData("StartMenuExperienceHost")]
+    [InlineData("SearchHost")]
+    [InlineData("TextInputHost")]
+    [InlineData("ctfmon")]
     public void ResponsivenessGuard_NeverRestrainsProtectedSystemProcesses(string reportedName)
     {
         // A harmless stand-in process is reported under a protected name; it must be left alone.

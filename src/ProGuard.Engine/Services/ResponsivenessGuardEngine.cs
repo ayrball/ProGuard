@@ -88,12 +88,16 @@ public class ResponsivenessGuardEngine : IResponsivenessGuardEngine, IDisposable
 
     /// <summary>
     /// Never restrained: lowering these hurts the whole machine (compositor, audio, session/security
-    /// processes) or is pointless/denied, and ProGuard must not throttle itself.
+    /// processes) or is pointless/denied, and ProGuard must not throttle itself. The Windows shell is here too: a
+    /// lowered explorer, Start menu, search or input host makes the taskbar and every file window lag while
+    /// something else is busy, which is the opposite of what restraint is for.
     /// </summary>
     private static readonly HashSet<string> ProtectedProcesses = new(StringComparer.Ordinal)
     {
         "system", "idle", "registry", "memory compression", "smss", "csrss", "wininit", "winlogon",
-        "services", "lsass", "dwm", "audiodg", "fontdrvhost", "proguard.engine", "proguard.ui", "proguard.sessionagent"
+        "services", "lsass", "dwm", "audiodg", "fontdrvhost", "proguard.engine", "proguard.ui", "proguard.sessionagent",
+        // Windows shell and input
+        "explorer", "sihost", "shellexperiencehost", "startmenuexperiencehost", "searchhost", "textinputhost", "ctfmon"
     };
 
     /// <summary>System-wide CPU % that must be reached before anything is restrained.</summary>

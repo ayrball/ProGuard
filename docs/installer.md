@@ -1,7 +1,8 @@
 # Installer
 
-ProGuard ships as a per-machine x64 MSI built with WiX Toolset v5 (`installer/`), plus a portable zip. Users' install,
-upgrade and uninstall steps are in [installer/portable/README.txt](../installer/portable/README.txt), which also ships in
+ProGuard ships as a per-machine x64 MSI built with WiX Toolset v5 (`installer/`), the same MSI inside
+`ProGuard-<version>-Setup.exe` (a WiX Burn bundle, `installer/bundle/`, the download most users get; see
+[Setup.exe](#setupexe)), plus a portable zip. Users' install, upgrade and uninstall steps are in [installer/portable/README.txt](../installer/portable/README.txt), which also ships in
 the zip.
 
 ## Building
@@ -15,6 +16,7 @@ Only the .NET 10 SDK is needed; WiX comes from NuGet. Output goes to `artifacts\
 
 | File | What |
 | --- | --- |
+| `ProGuard-<version>-Setup.exe` | the MSI in a Burn bundle, for double-clicking |
 | `ProGuard-<version>-x64.msi` | the installer |
 | `ProGuard-<version>-portable-win-x64.zip` | with `-Portable`: the same exes, `Start ProGuard.cmd`, `Stop ProGuard.cmd`, README.txt |
 | `files\` | exactly what the MSI installs into `Program Files\ProGuard` |
@@ -66,11 +68,14 @@ owner's approval (the `release` environment, which only `v*` tags may use) and t
 
 1. publishes and stages the exes, unsigned, with `build.ps1 -Step Stage -MinRuntime <latest .NET 10 runtime>`;
 2. signs the exes with `sign.ps1` (only when `PROGUARD_SIGNING` is set);
-3. builds the MSI and the zip from those files with `build.ps1 -Step Package -Portable`;
+3. builds the MSI and the zip from those files with `build.ps1 -Step Msi -Portable`;
 4. signs the MSI (likewise);
-5. writes `SHA256SUMS.txt` and attaches everything to the GitHub Release.
+5. builds Setup.exe around the signed MSI with `build.ps1 -Step Bundle`;
+6. signs Setup.exe with `sign.ps1 -Bundle`: its Burn engine first, then the whole exe (likewise);
+7. writes `SHA256SUMS.txt` (Setup.exe, the MSI and the zip) and attaches everything to the GitHub Release.
 
-Only steps 2 and 4 are given the signing variables and secrets. A build from a developer machine is for testing; it
+Only steps 2, 4 and 6 are given the signing variables and secrets. `-Step Package` runs steps 3 and 5 in one go, for
+builds where nothing is signed in between. A build from a developer machine is for testing; it
 carries whatever runtime that machine's SDK has.
 
 ## What the MSI does
@@ -150,11 +155,87 @@ loaded user hive that starts this installation; the tasks in Task Scheduler's `\
 interface); and any CPU limit a crashed engine left on a running process. The hives of users who aren't signed in aren't
 loaded, so their graphics preferences and Run values stay.
 
+## Setup.exe
+
+`ProGuard-<version>-Setup.exe` is a WiX Burn bundle (`installer/bundle/Bundle.wxs`): one exe that carries the MSI
+inside it (`Compressed="yes"`) and installs it. It is the download for most users; the plain MSI stays for IT
+deployment (Group Policy, Intune, SCCM and other tools that take an MSI). `build.ps1` builds it after the MSI, from the
+MSI it just built.
+
+**Dialogs: the MSI's own.** The bundle's bootstrapper application is `WixInternalUIBootstrapperApplication` from
+`WixToolset.Bal.wixext` 5.0.2. It has no wizard of its own: Burn shows a small splash screen (the icon and the name,
+drawn by `build.ps1` into `Splash.bmp`) while it starts, then the MSI runs with its full UI. So the user sees exactly
+the MSI's pages: Welcome, License, Options (start at sign-in, start as administrator), Ready; and, when ProGuard is
+installed, the maintenance pages with Repair, Remove and the Remove page's "delete data" checkbox. Burn passes no
+action to the MSI in full UI, so the MSI's maintenance dialogs decide between repair and remove; afterwards the bundle
+notices the MSI is gone and removes its own registration. (`WixStandardBootstrapperApplication` with
+`bal:DisplayInternalUICondition` would show the MSI's pages behind the bundle's own Install page, two wizards in a row.)
+
+**Command line.** Burn's standard switches; variable names are case-insensitive.
+
+| Command | What |
+| --- | --- |
+| `Setup.exe` | the MSI's dialogs |
+| `Setup.exe /quiet` | installs with the defaults: no UI at all, one UAC prompt unless already elevated |
+| `Setup.exe /passive` | the same, with a progress bar |
+| `Setup.exe /quiet START_AT_SIGNIN=0 START_AS_ADMIN=0` | the MSI properties of the same names (see [What the MSI does](#what-the-msi-does)) |
+| `Setup.exe /uninstall /quiet REMOVE_DATA=1` | removes ProGuard and `%ProgramData%\ProGuard` |
+| `Setup.exe /log setup.log` | Burn's log; the MSI's own log goes next to it |
+| `Setup.exe /?` | Burn's usage dialog |
+
+`START_AT_SIGNIN`, `START_AS_ADMIN` and `REMOVE_DATA` are bundle variables marked `bal:Overridable`, passed to the MSI
+only when given (`MsiProperty` with a condition), so the MSI's defaults and its upgrade behaviour (keep the current
+settings) apply otherwise. Exit codes are Burn's: 0, 3010 (restart needed), 1602 (cancelled), 1603 and others.
+
+**Requirements.** `bal:Condition` refuses, with a message, Windows before 10 (`VersionNT >= v10.0`) and 32-bit Windows
+or Windows 10 on ARM, which can't run x64 programs (`VersionNT64`, and `NativeMachine` x64, or ARM64 on build 22000 and
+later). Windows 11 on ARM, which runs x64 programs, is let through, as the MSI itself is; ProGuard is untested there.
+The bundle's own engine is x86 on purpose: an x64 exe wouldn't start at all on 32-bit Windows, which would show
+Windows' "This app can't run on your PC" instead of the message. Burn shows the messages through its prerequisite BA,
+which the internal-UI BA hands such failures to; with `/quiet` they go to the log and the exit code.
+
+**Apps & features: one entry.** The bundle registers itself as "ProGuard", publisher ayrball, with the icon
+(`IconSourceFile`, the app's `proguard-icon.ico`, which is also the exe's icon), and "Uninstall" only
+(`DisableModify`; the MSI has `ARPNOMODIFY` too). The MSI inside is hidden (`Visible="no"`, the default for chained
+packages: Burn passes `ARPSYSTEMCOMPONENT=1`), so there is no second entry. Uninstall from that entry runs the cached
+Setup.exe, which shows the MSI's maintenance pages and removes the MSI; nothing is left. Burn keeps a copy of Setup.exe
+and of the MSI in `C:\ProgramData\Package Cache` for repair and uninstall, and removes them on uninstall.
+
+**Upgrades.** The bundle has its own `UpgradeCode` (`0A124C44-9004-45E7-9802-E89E3CBD2B27`; never change it) and the
+MSI's version. Burn treats a related bundle of the same or a lower version as one to replace, matching the MSI's
+`AllowSameVersionUpgrades`.
+
+- Setup.exe over an older Setup.exe: the new MSI major-upgrades the old one (the MSI's own `MajorUpgrade`), then Burn
+  removes the old bundle's registration. One entry remains.
+- Setup.exe over the plain MSI: the same major upgrade replaces the MSI, whose visible entry goes with it; the bundle's
+  entry takes its place.
+- The plain MSI over a Setup.exe install also upgrades ProGuard, but the old bundle's entry stays in Apps & features
+  beside the new MSI's own entry. Uninstalling that stale entry from Apps & features shows an error: with full UI the
+  internal-UI BA always runs its MSI's dialogs, and the older MSI refuses to install over the newer one. Upgrade a
+  Setup.exe install with Setup.exe. To clean up after the mix, run the old Setup.exe with `/uninstall /quiet` (with no
+  UI Burn only removes what is installed, here nothing but its own registration).
+- An older Setup.exe over a newer install: the MSI refuses the downgrade with its own message.
+
+**Elevation.** Burn installs a per-machine MSI from its elevated process, so with Setup.exe the MSI's dialogs run
+elevated too (with a plain MSI, the dialogs run as the user and only the install itself is elevated). Two
+consequences: "Open ProGuard now" on the last page starts the window elevated (with `START_AS_ADMIN=1`, the default, it
+would ask for that anyway); and when the UAC prompt is answered with a different administrator account, the dialogs
+read and write that account's HKCU, so start-at-sign-in is set for the administrator, not for the signed-in user (see
+[Why start-at-sign-in uses HKCU](#why-start-at-sign-in-uses-hkcu-not-hklm)). The plain MSI, started by the signed-in
+user, writes that user's HKCU instead.
+
+**Signing.** A bundle's engine runs from a copy Burn extracts, so the engine needs its own signature: `sign.ps1 -Bundle`
+detaches it (`wix burn detach`), signs it, reattaches it (`wix burn reattach`) and then signs the whole exe. `wix.exe`
+is the one in the `WixToolset.Sdk` 5.0.2 NuGet package that built the bundle. The MSI must be signed before the bundle
+is built, since the bundle carries a copy of it; that is why the release workflow builds in three parts.
+
+**Packages.** `installer/bundle/packages.lock.json` pins `WixToolset.Bal.wixext`; the bundle project isn't in
+`ProGuard.sln`, so after changing it run `.\installer\build.ps1` once and commit the lock file.
 
 ## Code signing
 
-Off. `installer/sign.ps1` is the hook: `build.ps1` calls it for the exes before packaging them and for the MSI
-afterwards. With `PROGUARD_SIGNING` unset it prints that signing is off and returns. Set it to `pfx`,
+Off. `installer/sign.ps1` is the hook: `build.ps1` calls it for the exes before packaging them, for the MSI before
+Setup.exe embeds it, and for Setup.exe (`-Bundle`: its Burn engine, then the whole exe). With `PROGUARD_SIGNING` unset it prints that signing is off and returns. Set it to `pfx`,
 `trusted-signing` (Azure Artifact Signing, formerly Trusted Signing; `artifact-signing` is accepted too) or `signpath`
 and provide that provider's variables (listed at the top of `sign.ps1`) to switch it on; after signing, it fails the
 build if a file still has no signature.
@@ -167,10 +248,11 @@ build if a file still has no signature.
   Authenticode signature on it is valid.
 
 In CI, `.github/workflows/release.yml` reads the repository variable `PROGUARD_SIGNING` and gives the matching
-variables and secrets to its two signing steps only (see [Releases](#releases)), so turning signing on for releases
+variables and secrets to its three signing steps only (see [Releases](#releases)), so turning signing on for releases
 needs no workflow change: add the secrets (preferably as secrets of the `release` environment), then set the variable.
 PR builds are never signed. CI checks the `pfx` route on every PR with a throw-away self-signed certificate on a copy of
-one exe. Artifact Signing and SignPath are untested until there's an account.
+one exe and on a copy of Setup.exe (the whole `-Bundle` route, then a second detach to check the engine kept its
+signature). Artifact Signing and SignPath are untested until there's an account.
 
 ## Testing an install
 
@@ -181,6 +263,11 @@ msiexec /i artifacts\installer\ProGuard-0.0.1-x64.msi /qn /l*v install.log
 Get-Service ProGuardEngine; sc.exe qfailure ProGuardEngine
 msiexec /i artifacts\installer\ProGuard-0.0.2-x64.msi /qn /l*v upgrade.log
 msiexec /x artifacts\installer\ProGuard-0.0.2-x64.msi /qn /l*v uninstall.log
+
+# The same through Setup.exe; each writes the MSI's log next to Burn's.
+artifacts\installer\ProGuard-0.0.1-Setup.exe /quiet /log setup-install.log
+artifacts\installer\ProGuard-0.0.2-Setup.exe /quiet /log setup-upgrade.log
+artifacts\installer\ProGuard-0.0.2-Setup.exe /uninstall /quiet /log setup-uninstall.log
 ```
 
 When the prompt descends from the Claude desktop app (an MSIX package), its registry is virtualized: it doesn't see

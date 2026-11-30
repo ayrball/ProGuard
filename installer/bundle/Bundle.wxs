@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ProGuard-<version>-Setup.exe: the MSI (installer\Package.wxs) inside a Burn bundle. Design notes: docs/installer.md,
+  "Setup.exe".
+
+  The bootstrapper application is WixInternalUIBootstrapperApplication: it has no wizard of its own and shows the MSI's
+  dialogs (licence, Options, the Remove dialog's "delete data" checkbox), at full UI level and with no action forced
+  on the MSI, so the MSI's own install and maintenance dialogs decide what happens. A small splash screen shows while
+  Burn starts. Its prerequisite BA (a standard BA) handles /? and shows the bal:Condition messages below.
+
+  Command line (variables are case-insensitive):
+    Setup.exe                       the MSI's dialogs
+    Setup.exe /quiet                installs with the MSI's defaults; /passive shows progress only
+    Setup.exe /quiet START_AT_SIGNIN=0 START_AS_ADMIN=0
+    Setup.exe /uninstall /quiet REMOVE_DATA=1
+  START_AT_SIGNIN, START_AS_ADMIN and REMOVE_DATA go to the MSI as the same-named properties, and only when given.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
+
+  <!-- Never change the UpgradeCode: it is how a newer Setup.exe finds and replaces an installed one. It is the
+       bundle's own; the MSI's UpgradeCode (Package.wxs) is a different one and is unchanged. -->
+  <Bundle Name="ProGuard" Manufacturer="ayrball" Version="$(var.ProductVersion)"
+          UpgradeCode="0A124C44-9004-45E7-9802-E89E3CBD2B27"
+          IconSourceFile="$(var.IconPath)" SplashScreenSourceFile="$(var.SplashPath)"
+          AboutUrl="https://github.com/ayrball/ProGuard" HelpUrl="https://github.com/ayrball/ProGuard/issues"
+          Copyright="Copyright © 2026 ayrball" DisableModify="yes" Compressed="yes"
+          bal:CommandLineVariables="caseInsensitive">
+
+    <BootstrapperApplication>
+      <bal:WixInternalUIBootstrapperApplication />
+    </BootstrapperApplication>
+
+    <!-- Burn reads the real Windows version (no compatibility shims). -->
+    <bal:Condition Message="ProGuard needs Windows 10 or later." Condition="VersionNT &gt;= v10.0" />
+    <!-- 64-bit Windows: x64, or ARM64 Windows 11 (build 22000 and later), which runs x64 programs. NativeMachine is the
+         IMAGE_FILE_MACHINE of the OS: 34404 x64, 43620 ARM64. It is empty on Windows 10 before 1709, which only exists
+         as x86 or x64, and VersionNT64 tells those apart. -->
+    <bal:Condition Message="ProGuard needs 64-bit Windows (x64, or Windows 11 on ARM). This PC runs 32-bit Windows, or Windows 10 on ARM, which can't run 64-bit x64 programs."
+                   Condition="VersionNT64 AND (NOT NativeMachine OR NativeMachine = 34404 OR (NativeMachine = 43620 AND WindowsBuildNumber &gt;= 22000))" />
+
+    <!-- Unset unless given on the command line, so the MSI's own defaults (and, on upgrade, the kept settings) apply. -->
+    <Variable Name="START_AT_SIGNIN" bal:Overridable="yes" />
+    <Variable Name="START_AS_ADMIN" bal:Overridable="yes" />
+    <Variable Name="REMOVE_DATA" bal:Overridable="yes" />
+
+    <Chain>
+      <!-- Visible="no" (the default): the bundle's own entry in Apps & features stands for ProGuard, and uninstalling it
+           removes the MSI. -->
+      <MsiPackage Id="ProGuard" SourceFile="$(var.MsiPath)" Compressed="yes" Vital="yes">
+        <MsiProperty Name="START_AT_SIGNIN" Value="[START_AT_SIGNIN]" Condition="START_AT_SIGNIN" />
+        <MsiProperty Name="START_AS_ADMIN" Value="[START_AS_ADMIN]" Condition="START_AS_ADMIN" />
+        <MsiProperty Name="REMOVE_DATA" Value="[REMOVE_DATA]" Condition="REMOVE_DATA" />
+      </MsiPackage>
+    </Chain>
+  </Bundle>
+</Wix>

@@ -1,0 +1,29 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    ProGuard-<version>-Setup.exe: a WiX Burn bundle (a bootstrapper exe) that carries the MSI inside it and shows the
+    MSI's own dialogs. Build it with installer\build.ps1, after the MSI (and, in a release, after the MSI is signed):
+    this project only wraps the MSI it is given. It isn't in ProGuard.sln for that reason.
+
+    No InstallerPlatform: the bundle's engine stays x86, so that it starts on 32-bit Windows too and can say that
+    ProGuard needs 64-bit Windows (an x64 exe would only get Windows' own "This app can't run on your PC").
+  -->
+  <PropertyGroup>
+    <OutputType>Bundle</OutputType>
+    <OutputName Condition="'$(OutputName)' == ''">ProGuard-Setup</OutputName>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.0.0</ProductVersion>
+    <MsiPath Condition="'$(MsiPath)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\installer\ProGuard-$(ProductVersion)-x64.msi</MsiPath>
+    <SplashPath Condition="'$(SplashPath)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\installer\Splash.bmp</SplashPath>
+    <DefineConstants>ProductVersion=$(ProductVersion);MsiPath=$(MsiPath);SplashPath=$(SplashPath);IconPath=$(MSBuildThisFileDirectory)..\..\src\ProGuard.UI\Assets\proguard-icon.ico</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Bal.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <Target Name="CheckBundleInputs" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(MsiPath)')" Text="$(MsiPath) is missing. Build with installer\build.ps1, which builds the MSI first." />
+    <Error Condition="!Exists('$(SplashPath)')" Text="$(SplashPath) is missing. Build with installer\build.ps1, which draws it from the icon." />
+  </Target>
+
+</Project>

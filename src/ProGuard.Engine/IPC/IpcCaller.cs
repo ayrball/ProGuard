@@ -198,7 +198,8 @@ internal sealed class PipeCaller : IIpcCaller
     /// <see cref="WindowsIdentity.RunImpersonated"/>, which does its own context changes inside ExecutionContext.Run and
     /// undoes them on the way out, on whatever thread it runs. <paramref name="action"/> must stay synchronous and
     /// queue no work: a task or timer it started would carry the client's identity. (Suppressing the flow inside it
-    /// is no way out: <see cref="WindowsIdentity.Name"/> then throws, as it needs to capture the context.) Throws when
+    /// is no way out: <see cref="WindowsIdentity.Name"/> then throws, as it needs to capture the context.) For the same
+    /// reason, never call this with the flow suppressed: RunImpersonated throws, and the caller is refused. Throws when
     /// the client can't be impersonated.
     /// </para>
     /// </summary>

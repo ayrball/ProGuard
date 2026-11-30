@@ -92,7 +92,8 @@ start-at-sign-in choice. A Setup.exe also upgrades an install made with the MSI.
 **Uninstall:** Settings > Apps > Installed apps > ProGuard > Uninstall. This stops and removes the service, closes
 ProGuard and deletes the program files. `C:\ProgramData\ProGuard` is kept unless you tick "Also delete ProGuard's
 settings, rules and logs" on the Remove page. Silently: `ProGuard-<version>-Setup.exe /uninstall /quiet REMOVE_DATA=1`
-(or, for an MSI install, `msiexec /x ProGuard-<version>-x64.msi /qn REMOVE_DATA=1`).
+with the Setup.exe of the installed version (another version's Setup.exe removes nothing), or, for an MSI install,
+`msiexec /x ProGuard-<version>-x64.msi /qn REMOVE_DATA=1`.
 
 Each release also has a portable zip, `ProGuard-<version>-portable-win-x64.zip`: unzip and run `Start ProGuard.cmd`,
 nothing installed. Its README.txt covers both ways. How the installer works and how to build it:

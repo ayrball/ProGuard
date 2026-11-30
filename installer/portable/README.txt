@@ -54,6 +54,7 @@ UNINSTALL
   To delete them too, tick "Also delete ProGuard's settings, rules and logs" on the Remove page,
   or from an administrator command prompt:
       ProGuard-<version>-Setup.exe /uninstall /quiet REMOVE_DATA=1
+        (with the Setup.exe of the installed version; another version's removes nothing)
       msiexec /x ProGuard-<version>-x64.msi /qn REMOVE_DATA=1        (if you installed the MSI)
   (or delete C:\ProgramData\ProGuard yourself after uninstalling).
 

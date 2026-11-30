@@ -185,7 +185,9 @@ notices the MSI is gone and removes its own registration. (`WixStandardBootstrap
 
 `START_AT_SIGNIN`, `START_AS_ADMIN` and `REMOVE_DATA` are bundle variables marked `bal:Overridable`, passed to the MSI
 only when given (`MsiProperty` with a condition), so the MSI's defaults and its upgrade behaviour (keep the current
-settings) apply otherwise. Exit codes are Burn's: 0, 3010 (restart needed), 1602 (cancelled), 1603 and others.
+settings) apply otherwise. `/uninstall` works only with the Setup.exe of the installed version: another version is a
+different bundle, so it finds nothing of its own installed and exits 0 without removing anything (Apps & features always
+runs the right one, from Burn's cache). Exit codes are Burn's: 0, 3010 (restart needed), 1602 (cancelled), 1603 and others.
 
 **Requirements.** `bal:Condition` refuses, with a message, Windows before 10 (`VersionNT >= v10.0`) and 32-bit Windows
 or Windows 10 on ARM, which can't run x64 programs (`VersionNT64`, and `NativeMachine` x64, or ARM64 on build 22000 and
@@ -251,8 +253,7 @@ In CI, `.github/workflows/release.yml` reads the repository variable `PROGUARD_S
 variables and secrets to its three signing steps only (see [Releases](#releases)), so turning signing on for releases
 needs no workflow change: add the secrets (preferably as secrets of the `release` environment), then set the variable.
 PR builds are never signed. CI checks the `pfx` route on every PR with a throw-away self-signed certificate on a copy of
-one exe and on a copy of Setup.exe (the whole `-Bundle` route, then a second detach to check the engine kept its
-signature). Artifact Signing and SignPath are untested until there's an account.
+one exe and on a copy of Setup.exe (the whole `-Bundle` route: detach, sign the engine, reattach, sign the exe). Artifact Signing and SignPath are untested until there's an account.
 
 ## Testing an install
 

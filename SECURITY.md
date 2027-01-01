@@ -13,8 +13,8 @@ ProGuard's engine runs as LocalSystem and takes commands from the UI over named 
 user reaching the engine's privileges, its pipes, `%ProgramData%\ProGuard` or `Program Files\ProGuard` are
 especially welcome.
 
-You'll get a reply in the advisory. A fix is released as a new version on the
-[Releases](https://github.com/ayrball/ProGuard/releases) page, with the advisory published once it is out.
+You'll get a reply in the advisory. A fix is released as a new version on
+[tenziki.com](https://tenziki.com/apps/proguard/), with the advisory published once it is out.
 
 ## Supported versions
 

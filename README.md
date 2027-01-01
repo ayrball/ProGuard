@@ -1,7 +1,7 @@
 # ProGuard
 
 [![CI](https://github.com/ayrball/ProGuard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ayrball/ProGuard/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/ayrball/ProGuard?display_name=tag)](https://github.com/ayrball/ProGuard/releases/latest)
+[![Download](https://img.shields.io/badge/download-tenziki.com-brightgreen)](https://tenziki.com/apps/proguard/)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)](LICENSE)
 
 ProGuard keeps a Windows PC responsive. A Windows service watches every process and, when the machine is under load,
@@ -15,8 +15,8 @@ administrator rights. It is open source, built in C# on .NET 10.
 
 *Rendered with `tools/ProGuard.Preview` against its stand-in engine, which is why the processes are sample ones.*
 
-**[Download the latest release](https://github.com/ayrball/ProGuard/releases/latest)**: `Setup.exe` (recommended), the
-MSI for IT deployment, or a portable zip. 64-bit Windows 10 or 11, no .NET install needed.
+**[Download ProGuard from tenziki.com](https://tenziki.com/apps/proguard/)**: one `Setup.exe` for 64-bit Windows 10 or 11,
+no .NET install needed.
 
 ## What it does
 
@@ -71,7 +71,7 @@ MSI for IT deployment, or a portable zip. 64-bit Windows 10 or 11, no .NET insta
 
 ## Install
 
-Most people: download `ProGuard-<version>-Setup.exe` from [Releases](https://github.com/ayrball/ProGuard/releases) and
+Most people: download `ProGuard-<version>-Setup.exe` from [tenziki.com](https://tenziki.com/apps/proguard/) and
 double-click it (64-bit Windows 10 or 11; no .NET install needed). It shows the installer's own
 pages: the license, then the options "Start ProGuard in the notification area when I sign in" and "Start ProGuard with
 administrator rights" (both on by default; you can change them later in ProGuard's System page). It installs ProGuard
@@ -80,9 +80,9 @@ in `C:\Program Files\ProGuard`, runs the engine as the `ProGuardEngine` service 
 Silent install from an elevated prompt: `ProGuard-<version>-Setup.exe /quiet` (add `START_AT_SIGNIN=0` to skip the
 tray icon at sign-in, or `START_AS_ADMIN=0` so the window doesn't ask for administrator rights each time it starts).
 
-**IT deployment:** each release also has the plain MSI, `ProGuard-<version>-x64.msi`, for Group Policy, Intune or
-other tools that deploy MSIs. Setup.exe holds that same MSI. `msiexec /i ProGuard-<version>-x64.msi /qn` takes the same
-`START_AT_SIGNIN=0` and `START_AS_ADMIN=0`. Upgrade a machine installed with Setup.exe with Setup.exe, not the plain
+**IT deployment:** `installer/build.ps1` also builds the plain MSI, `ProGuard-<version>-x64.msi`, for Group Policy,
+Intune or other tools that deploy MSIs. Setup.exe holds that same MSI. `msiexec /i ProGuard-<version>-x64.msi /qn`
+takes the same `START_AT_SIGNIN=0` and `START_AS_ADMIN=0`. Upgrade a machine installed with Setup.exe with Setup.exe, not the plain
 MSI: the MSI would leave a second, stale ProGuard entry in Apps & features.
 
 **Upgrade:** run the newer Setup.exe (or the newer MSI, if you installed with the MSI). It stops the service, replaces
@@ -95,8 +95,8 @@ settings, rules and logs" on the Remove page. Silently: `ProGuard-<version>-Setu
 with the Setup.exe of the installed version (another version's Setup.exe removes nothing), or, for an MSI install,
 `msiexec /x ProGuard-<version>-x64.msi /qn REMOVE_DATA=1`.
 
-Each release also has a portable zip, `ProGuard-<version>-portable-win-x64.zip`: unzip and run `Start ProGuard.cmd`,
-nothing installed. Its README.txt covers both ways. How the installer works and how to build it:
+`installer/build.ps1 -Portable` adds a portable zip, `ProGuard-<version>-portable-win-x64.zip`: unzip and run
+`Start ProGuard.cmd`, nothing installed. Its README.txt covers both ways. How the installer works and how to build it:
 [docs/installer.md](docs/installer.md). Release notes are in [docs/releases](docs/releases).
 
 The builds are not code-signed yet, so Windows SmartScreen warns about an unknown publisher: click "More info" >
